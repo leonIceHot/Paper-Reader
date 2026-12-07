@@ -1,5 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, KeyRound, Eye, EyeOff, CheckCircle2, Sparkles, Monitor, Sun, Moon } from 'lucide-react';
+import {
+  X,
+  KeyRound,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Sparkles,
+  Monitor,
+  Sun,
+  Moon,
+  Wifi,
+} from 'lucide-react';
 import {
   AppSettings,
   ColorSchemePreference,
@@ -8,6 +21,7 @@ import {
   TranslationStyle,
 } from '../types';
 import { getSystemColorScheme } from '../utils/theme';
+import { testGeminiConnection } from '../utils/geminiClient';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -58,7 +72,36 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [showKey, setShowKey] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const systemScheme = getSystemColorScheme();
+
+  const effectiveModel =
+    settings.model === 'custom'
+      ? settings.customModel.trim() || 'gemini-4-neon'
+      : settings.model;
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    const res = await testGeminiConnection({
+      apiKey: settings.apiKey,
+      model: effectiveModel,
+      thinkingLevel: settings.thinkingLevel,
+    });
+    setTesting(false);
+    if (res.ok) {
+      setTestResult({
+        ok: true,
+        message: `連線成功！模型 ${res.model} 回應正常。`,
+      });
+    } else {
+      setTestResult({
+        ok: false,
+        message: res.error || '連線測試失敗。',
+      });
+    }
+  };
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -176,13 +219,36 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
         </section>
 
         <section className="setting-section">
-          <label className="setting-label" htmlFor="gemini-model-select">
-            Gemini 模型
-          </label>
+          <div className="setting-label-row">
+            <label className="setting-label" htmlFor="gemini-model-select">
+              Gemini 模型
+            </label>
+            <button
+              type="button"
+              className="btn-secondary small"
+              disabled={testing}
+              onClick={handleTestConnection}
+            >
+              {testing ? (
+                <>
+                  <Loader2 size={13} className="spin" />
+                  測試中…
+                </>
+              ) : (
+                <>
+                  <Wifi size={13} />
+                  測試連線
+                </>
+              )}
+            </button>
+          </div>
           <select
             id="gemini-model-select"
             value={settings.model}
-            onChange={(e) => onChange({ ...settings, model: e.target.value })}
+            onChange={(e) => {
+              setTestResult(null);
+              onChange({ ...settings, model: e.target.value });
+            }}
           >
             {PRESET_MODELS.map((m) => (
               <option key={m.id} value={m.id}>
@@ -196,9 +262,19 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               type="text"
               className="mt-8"
               value={settings.customModel}
-              onChange={(e) => onChange({ ...settings, customModel: e.target.value })}
+              onChange={(e) => {
+                setTestResult(null);
+                onChange({ ...settings, customModel: e.target.value });
+              }}
               placeholder="輸入模型名稱，例如 gemini-4-neon 或 gemini-4-carbon"
             />
+          )}
+
+          {testResult && (
+            <div className={`status-pill mt-8 ${testResult.ok ? 'success' : 'error'}`}>
+              {testResult.ok ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+              <span>{testResult.message}</span>
+            </div>
           )}
         </section>
 

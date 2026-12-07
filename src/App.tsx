@@ -509,10 +509,20 @@ export function App() {
             });
           },
           onDone: () => {
-            succeeded = true;
             setTranslations((prev) => {
               const cur = prev[segment.id];
               if (!cur) return prev;
+              if (!cur.text.trim()) {
+                return {
+                  ...prev,
+                  [segment.id]: {
+                    ...cur,
+                    status: 'error',
+                    error: '模型未回傳任何譯文，請點「設定 → 測試連線」檢查 API Key 與所選模型權限。',
+                  },
+                };
+              }
+              succeeded = true;
               return {
                 ...prev,
                 [segment.id]: { ...cur, status: 'done' },
@@ -532,6 +542,19 @@ export function App() {
             }));
           },
         });
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setTranslations((prev) => ({
+            ...prev,
+            [segment.id]: {
+              text: prev[segment.id]?.text ?? '',
+              status: 'error',
+              error: err instanceof Error ? err.message : '翻譯請求發生未預期錯誤。',
+              style: settings.style,
+              targetLanguage: settings.targetLanguage,
+            },
+          }));
+        }
       } finally {
         externalSignal?.removeEventListener('abort', onExternalAbort);
         if (segmentAbortsRef.current.get(segment.id) === ctrl) {
@@ -841,7 +864,7 @@ export function App() {
                   重試
                 </button>
               </div>
-            ) : hasTranslation || isStreaming ? (
+            ) : hasTranslation ? (
               <RichAcademicText
                 text={entry?.text || ''}
                 isStreaming={isStreaming}
@@ -849,6 +872,11 @@ export function App() {
                 searchQuery={debouncedSearch}
                 onTermClick={setSelectedTerm}
               />
+            ) : isStreaming ? (
+              <div className="col-zh-streaming-wait">
+                <Loader2 size={15} className="spin" />
+                <span>{effectiveModel} 思考與翻譯中…</span>
+              </div>
             ) : (
               <div className="col-zh-placeholder">
                 <p>尚未翻譯此段落</p>

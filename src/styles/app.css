@@ -1015,6 +1015,18 @@ a {
   background: var(--bg-app);
 }
 
+.col-zh-streaming-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--brand-50);
+  color: var(--brand-700);
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+
 .col-zh-placeholder p {
   margin: 0;
   font-size: 0.82rem;
@@ -2042,6 +2054,13 @@ dialog::backdrop {
   font-weight: 600;
 }
 
+.setting-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .status-pill.success {
   display: inline-flex;
   align-items: center;
@@ -2052,6 +2071,19 @@ dialog::backdrop {
   color: var(--success);
   font-size: 0.78rem;
   font-weight: 500;
+}
+
+.status-pill.error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.45;
 }
 
 .setting-section input[type='text'],

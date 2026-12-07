@@ -107,6 +107,36 @@ function sendSSE(res: Response, payload: Record<string, unknown>) {
   }
 }
 
+function trackClientDisconnect(res: Response): () => boolean {
+  let aborted = false;
+  res.on('close', () => {
+    // In Node 16+/Express 5, req 'close' fires as soon as the POST body is read.
+    // Only res 'close' before res.writableEnded means the client actually disconnected.
+    if (!res.writableEnded) {
+      aborted = true;
+    }
+  });
+  return () => aborted;
+}
+
+async function generateStreamWithFallback(
+  ai: GoogleGenAI,
+  model: string,
+  contents: string,
+  config: Record<string, unknown>
+) {
+  try {
+    return await ai.models.generateContentStream({ model, contents, config });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (config.thinkingConfig && /thinking|INVALID_ARGUMENT/i.test(msg)) {
+      const { thinkingConfig: _omit, ...fallbackConfig } = config;
+      return await ai.models.generateContentStream({ model, contents, config: fallbackConfig });
+    }
+    throw err;
+  }
+}
+
 function formatGeminiError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('API_KEY_INVALID') || raw.includes('API key not valid')) {
@@ -127,6 +157,49 @@ app.get('/api/health', (_req: Request, res: Response) => {
     hasServerApiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
     defaultModel: DEFAULT_MODEL,
   });
+});
+
+app.post('/api/test-connection', async (req: Request, res: Response) => {
+  const ai = getClient(req, res);
+  if (!ai) return;
+
+  const { model = DEFAULT_MODEL, thinkingLevel } = req.body as {
+    model?: string;
+    thinkingLevel?: ThinkingLevelInput;
+  };
+  const targetModel = model || DEFAULT_MODEL;
+  const config = buildModelConfig(targetModel, {
+    thinkingLevel,
+    defaultThinkingLevel: 'low',
+    legacyTemperature: 0,
+  });
+
+  try {
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: targetModel,
+        contents: 'Reply with OK only.',
+        config,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (config.thinkingConfig && /thinking|INVALID_ARGUMENT/i.test(msg)) {
+        const { thinkingConfig: _omit, ...fallbackConfig } = config;
+        response = await ai.models.generateContent({
+          model: targetModel,
+          contents: 'Reply with OK only.',
+          config: fallbackConfig,
+        });
+      } else {
+        throw err;
+      }
+    }
+    res.json({ ok: true, model: targetModel, reply: (response.text || 'OK').trim().slice(0, 60) });
+  } catch (err) {
+    console.error('[Gemini test-connection error]', err);
+    res.status(500).json({ ok: false, error: formatGeminiError(err) });
+  }
 });
 
 app.post('/api/translate/stream', async (req: Request, res: Response) => {
@@ -159,10 +232,7 @@ app.post('/api/translate/stream', async (req: Request, res: Response) => {
   }
 
   initSSE(res);
-  let aborted = false;
-  req.on('close', () => {
-    aborted = true;
-  });
+  const isAborted = trackClientDisconnect(res);
 
   try {
     const systemInstruction = buildTranslationSystemPrompt({
@@ -177,30 +247,32 @@ app.post('/api/translate/stream', async (req: Request, res: Response) => {
       : text;
 
     const targetModel = model || DEFAULT_MODEL;
-    const stream = await ai.models.generateContentStream({
-      model: targetModel,
-      contents: userPrompt,
-      config: buildModelConfig(targetModel, {
+    const stream = await generateStreamWithFallback(
+      ai,
+      targetModel,
+      userPrompt,
+      buildModelConfig(targetModel, {
         systemInstruction,
         thinkingLevel,
         defaultThinkingLevel: 'low',
         legacyTemperature: style === 'academic' ? 0.15 : 0.3,
-      }),
-    });
+      })
+    );
 
     for await (const chunk of stream) {
-      if (aborted) break;
+      if (isAborted()) break;
       const delta = chunk.text ?? '';
       if (delta) {
         sendSSE(res, { delta });
       }
     }
 
-    if (!aborted) {
+    if (!isAborted()) {
       sendSSE(res, { done: true });
     }
   } catch (err) {
-    if (!aborted) {
+    console.error('[Gemini translate error]', err);
+    if (!isAborted()) {
       sendSSE(res, { error: formatGeminiError(err) });
     }
   } finally {
@@ -238,10 +310,7 @@ app.post('/api/explain/stream', async (req: Request, res: Response) => {
   }
 
   initSSE(res);
-  let aborted = false;
-  req.on('close', () => {
-    aborted = true;
-  });
+  const isAborted = trackClientDisconnect(res);
 
   try {
     const userPrompt = [
@@ -256,30 +325,32 @@ app.post('/api/explain/stream', async (req: Request, res: Response) => {
       .join('\n\n');
 
     const targetModel = model || DEFAULT_MODEL;
-    const stream = await ai.models.generateContentStream({
-      model: targetModel,
-      contents: userPrompt,
-      config: buildModelConfig(targetModel, {
+    const stream = await generateStreamWithFallback(
+      ai,
+      targetModel,
+      userPrompt,
+      buildModelConfig(targetModel, {
         systemInstruction: buildExplainSystemPrompt(targetLanguage),
         thinkingLevel,
         defaultThinkingLevel: 'medium',
         legacyTemperature: 0.35,
-      }),
-    });
+      })
+    );
 
     for await (const chunk of stream) {
-      if (aborted) break;
+      if (isAborted()) break;
       const delta = chunk.text ?? '';
       if (delta) {
         sendSSE(res, { delta });
       }
     }
 
-    if (!aborted) {
+    if (!isAborted()) {
       sendSSE(res, { done: true });
     }
   } catch (err) {
-    if (!aborted) {
+    console.error('[Gemini explain error]', err);
+    if (!isAborted()) {
       sendSSE(res, { error: formatGeminiError(err) });
     }
   } finally {
@@ -313,39 +384,38 @@ app.post('/api/digest/stream', async (req: Request, res: Response) => {
   }
 
   initSSE(res);
-  let aborted = false;
-  req.on('close', () => {
-    aborted = true;
-  });
+  const isAborted = trackClientDisconnect(res);
 
   try {
     const targetModel = model || DEFAULT_MODEL;
     // Gemini 4 supports 1M unified context; cap at 180k chars for fast streaming
     const truncated = fullText.slice(0, 180_000);
-    const stream = await ai.models.generateContentStream({
-      model: targetModel,
-      contents: `論文標題：${title || '未命名論文'}\n\n論文全文內容：\n${truncated}`,
-      config: buildModelConfig(targetModel, {
+    const stream = await generateStreamWithFallback(
+      ai,
+      targetModel,
+      `論文標題：${title || '未命名論文'}\n\n論文全文內容：\n${truncated}`,
+      buildModelConfig(targetModel, {
         systemInstruction: buildDigestSystemPrompt(targetLanguage),
         thinkingLevel,
         defaultThinkingLevel: 'medium',
         legacyTemperature: 0.3,
-      }),
-    });
+      })
+    );
 
     for await (const chunk of stream) {
-      if (aborted) break;
+      if (isAborted()) break;
       const delta = chunk.text ?? '';
       if (delta) {
         sendSSE(res, { delta });
       }
     }
 
-    if (!aborted) {
+    if (!isAborted()) {
       sendSSE(res, { done: true });
     }
   } catch (err) {
-    if (!aborted) {
+    console.error('[Gemini digest error]', err);
+    if (!isAborted()) {
       sendSSE(res, { error: formatGeminiError(err) });
     }
   } finally {
@@ -407,6 +477,7 @@ app.post('/api/glossary/extract', async (req: Request, res: Response) => {
     const parsed = JSON.parse(response.text || '[]') as GlossaryItem[];
     res.json({ glossary: parsed });
   } catch (err) {
+    console.error('[Gemini glossary error]', err);
     res.status(500).json({ error: formatGeminiError(err) });
   }
 });

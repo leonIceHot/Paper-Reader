@@ -18,6 +18,36 @@ export async function fetchHealth(): Promise<HealthStatus> {
   return res.json();
 }
 
+export async function testGeminiConnection(params: {
+  apiKey?: string;
+  model: string;
+  thinkingLevel?: ThinkingLevelOption;
+}): Promise<{ ok: boolean; model?: string; reply?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/test-connection', {
+      method: 'POST',
+      headers: buildHeaders(params.apiKey),
+      body: JSON.stringify({
+        model: params.model,
+        thinkingLevel: params.thinkingLevel,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: data?.error || `連線測試失敗 (HTTP ${res.status})，請確認後端伺服器與 API Key。`,
+      };
+    }
+    return data;
+  } catch (err) {
+    return {
+      ok: false,
+      error: `無法連線至本機後端伺服器（請確認已執行 npm run dev）：${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
 async function consumeSSE(
   res: Response,
   callbacks: {
@@ -46,6 +76,8 @@ async function consumeSSE(
 
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let receivedDelta = false;
+  let receivedDone = false;
 
   try {
     while (true) {
@@ -76,9 +108,11 @@ async function consumeSSE(
             return;
           }
           if (parsed.delta) {
+            receivedDelta = true;
             callbacks.onDelta(parsed.delta);
           }
           if (parsed.done) {
+            receivedDone = true;
             callbacks.onDone?.();
             return;
           }
@@ -87,12 +121,70 @@ async function consumeSSE(
         }
       }
     }
+
+    // Flush any trailing SSE event without double newline
+    if (buffer.trim()) {
+      const lines = buffer
+        .split('\n')
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trim());
+      if (lines.length > 0) {
+        try {
+          const parsed = JSON.parse(lines.join('\n')) as {
+            delta?: string;
+            done?: boolean;
+            error?: string;
+          };
+          if (parsed.error) {
+            callbacks.onError(parsed.error);
+            return;
+          }
+          if (parsed.delta) {
+            receivedDelta = true;
+            callbacks.onDelta(parsed.delta);
+          }
+          if (parsed.done) {
+            receivedDone = true;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (!receivedDelta && !receivedDone) {
+      callbacks.onError('串流中斷且未收到模型輸出，請檢查後端伺服器（npm run dev）與 API Key。');
+      return;
+    }
+
     callbacks.onDone?.();
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       return;
     }
     callbacks.onError(err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function fetchSSE(
+  url: string,
+  init: RequestInit,
+  callbacks: {
+    onDelta: (chunk: string) => void;
+    onDone?: () => void;
+    onError: (msg: string) => void;
+  }
+): Promise<void> {
+  try {
+    const res = await fetch(url, init);
+    await consumeSSE(res, callbacks);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      return;
+    }
+    callbacks.onError(
+      `無法連線至翻譯伺服器（請確認已執行 npm run dev）：${err instanceof Error ? err.message : String(err)}`
+    );
   }
 }
 
@@ -111,26 +203,29 @@ export async function streamTranslate(params: {
   onDone?: () => void;
   onError: (msg: string) => void;
 }): Promise<void> {
-  const res = await fetch('/api/translate/stream', {
-    method: 'POST',
-    headers: buildHeaders(params.apiKey),
-    signal: params.signal,
-    body: JSON.stringify({
-      text: params.text,
-      context: params.context,
-      targetLanguage: params.targetLanguage,
-      style: params.style,
-      glossary: params.glossary.map(({ term, translation, note }) => ({
-        term,
-        translation,
-        note,
-      })),
-      model: params.model,
-      thinkingLevel: params.thinkingLevel,
-      sectionType: params.sectionType,
-    }),
-  });
-  await consumeSSE(res, params);
+  await fetchSSE(
+    '/api/translate/stream',
+    {
+      method: 'POST',
+      headers: buildHeaders(params.apiKey),
+      signal: params.signal,
+      body: JSON.stringify({
+        text: params.text,
+        context: params.context,
+        targetLanguage: params.targetLanguage,
+        style: params.style,
+        glossary: params.glossary.map(({ term, translation, note }) => ({
+          term,
+          translation,
+          note,
+        })),
+        model: params.model,
+        thinkingLevel: params.thinkingLevel,
+        sectionType: params.sectionType,
+      }),
+    },
+    params
+  );
 }
 
 export async function streamExplain(params: {
@@ -147,21 +242,24 @@ export async function streamExplain(params: {
   onDone?: () => void;
   onError: (msg: string) => void;
 }): Promise<void> {
-  const res = await fetch('/api/explain/stream', {
-    method: 'POST',
-    headers: buildHeaders(params.apiKey),
-    signal: params.signal,
-    body: JSON.stringify({
-      selection: params.selection,
-      paragraphContext: params.paragraphContext,
-      paperTitle: params.paperTitle,
-      question: params.question,
-      targetLanguage: params.targetLanguage,
-      model: params.model,
-      thinkingLevel: params.thinkingLevel,
-    }),
-  });
-  await consumeSSE(res, params);
+  await fetchSSE(
+    '/api/explain/stream',
+    {
+      method: 'POST',
+      headers: buildHeaders(params.apiKey),
+      signal: params.signal,
+      body: JSON.stringify({
+        selection: params.selection,
+        paragraphContext: params.paragraphContext,
+        paperTitle: params.paperTitle,
+        question: params.question,
+        targetLanguage: params.targetLanguage,
+        model: params.model,
+        thinkingLevel: params.thinkingLevel,
+      }),
+    },
+    params
+  );
 }
 
 export async function streamDigest(params: {
@@ -176,19 +274,22 @@ export async function streamDigest(params: {
   onDone?: () => void;
   onError: (msg: string) => void;
 }): Promise<void> {
-  const res = await fetch('/api/digest/stream', {
-    method: 'POST',
-    headers: buildHeaders(params.apiKey),
-    signal: params.signal,
-    body: JSON.stringify({
-      title: params.title,
-      fullText: params.fullText,
-      targetLanguage: params.targetLanguage,
-      model: params.model,
-      thinkingLevel: params.thinkingLevel,
-    }),
-  });
-  await consumeSSE(res, params);
+  await fetchSSE(
+    '/api/digest/stream',
+    {
+      method: 'POST',
+      headers: buildHeaders(params.apiKey),
+      signal: params.signal,
+      body: JSON.stringify({
+        title: params.title,
+        fullText: params.fullText,
+        targetLanguage: params.targetLanguage,
+        model: params.model,
+        thinkingLevel: params.thinkingLevel,
+      }),
+    },
+    params
+  );
 }
 
 export async function extractGlossary(params: {
