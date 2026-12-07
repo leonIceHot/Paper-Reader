@@ -60,12 +60,14 @@ import { RichAcademicText } from './components/RichAcademicText';
 import { CopilotDrawer, CopilotTab } from './components/CopilotDrawer';
 import { TermModal } from './components/TermModal';
 
-const SETTINGS_STORAGE_KEY = 'gemini-paper-reader:settings:v1';
+const SETTINGS_STORAGE_KEY = 'gemini-paper-reader:settings:v2';
+const LEGACY_SETTINGS_KEY = 'gemini-paper-reader:settings:v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-4-neon',
   customModel: '',
+  thinkingLevel: 'low',
   targetLanguage: '繁體中文（台灣學術用語）',
   style: 'academic',
   concurrency: 2,
@@ -76,6 +78,17 @@ function loadSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (raw) {
       return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    }
+    const legacy = localStorage.getItem(LEGACY_SETTINGS_KEY);
+    if (legacy) {
+      const parsed = JSON.parse(legacy) as Partial<AppSettings>;
+      return {
+        ...DEFAULT_SETTINGS,
+        apiKey: parsed.apiKey ?? '',
+        targetLanguage: parsed.targetLanguage ?? DEFAULT_SETTINGS.targetLanguage,
+        style: parsed.style ?? DEFAULT_SETTINGS.style,
+        concurrency: parsed.concurrency ?? DEFAULT_SETTINGS.concurrency,
+      };
     }
   } catch {
     // ignore storage errors
@@ -165,7 +178,7 @@ export function App() {
 
   const effectiveModel =
     settings.model === 'custom'
-      ? settings.customModel.trim() || 'gemini-2.5-flash'
+      ? settings.customModel.trim() || 'gemini-4-neon'
       : settings.model;
 
   const hasApiKey = Boolean(settings.apiKey.trim() || health?.hasServerApiKey);
@@ -477,6 +490,7 @@ export function App() {
           style: settings.style,
           glossary,
           model: effectiveModel,
+          thinkingLevel: settings.thinkingLevel,
           sectionType: segment.type,
           apiKey: settings.apiKey,
           signal: ctrl.signal,
@@ -643,6 +657,7 @@ export function App() {
         question,
         targetLanguage: settings.targetLanguage,
         model: effectiveModel,
+        thinkingLevel: settings.thinkingLevel === 'minimal' ? 'low' : settings.thinkingLevel,
         apiKey: settings.apiKey,
         signal: ctrl.signal,
         onDelta: (delta) => {
@@ -686,6 +701,7 @@ export function App() {
       fullText,
       targetLanguage: settings.targetLanguage,
       model: effectiveModel,
+      thinkingLevel: settings.thinkingLevel === 'minimal' ? 'medium' : settings.thinkingLevel,
       apiKey: settings.apiKey,
       signal: ctrl.signal,
       onDelta: (delta) => setDigestText((prev) => prev + delta),
@@ -712,6 +728,7 @@ export function App() {
         sampleText,
         targetLanguage: settings.targetLanguage,
         model: effectiveModel,
+        thinkingLevel: settings.thinkingLevel,
         apiKey: settings.apiKey,
       });
       setGlossary(items);

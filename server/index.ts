@@ -3,7 +3,7 @@ import express, { Request, Response } from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   buildDigestSystemPrompt,
   buildExplainSystemPrompt,
@@ -17,7 +17,60 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-4-neon';
+
+type ThinkingLevelInput = 'minimal' | 'low' | 'medium' | 'high';
+
+const THINKING_LEVEL_MAP: Record<ThinkingLevelInput, ThinkingLevel> = {
+  minimal: ThinkingLevel.MINIMAL,
+  low: ThinkingLevel.LOW,
+  medium: ThinkingLevel.MEDIUM,
+  high: ThinkingLevel.HIGH,
+};
+
+function isGemini4Model(model: string): boolean {
+  return /^gemini-4/i.test(model.trim());
+}
+
+/**
+ * Builds model-appropriate generation config:
+ * - Gemini 4 models use `thinkingConfig.thinkingLevel` and omit `temperature`
+ *   (temperature is ignored or rejected on Gemini 4 endpoints).
+ * - Earlier models (e.g. Gemini 2.5) continue using `temperature`.
+ */
+function buildModelConfig(
+  model: string,
+  options: {
+    systemInstruction?: string;
+    thinkingLevel?: ThinkingLevelInput;
+    defaultThinkingLevel: ThinkingLevelInput;
+    legacyTemperature: number;
+    responseMimeType?: string;
+    responseSchema?: unknown;
+  }
+) {
+  const base: Record<string, unknown> = {};
+  if (options.systemInstruction) {
+    base.systemInstruction = options.systemInstruction;
+  }
+  if (options.responseMimeType) {
+    base.responseMimeType = options.responseMimeType;
+  }
+  if (options.responseSchema) {
+    base.responseSchema = options.responseSchema;
+  }
+
+  if (isGemini4Model(model)) {
+    const levelKey = options.thinkingLevel ?? options.defaultThinkingLevel;
+    base.thinkingConfig = {
+      thinkingLevel: THINKING_LEVEL_MAP[levelKey] ?? ThinkingLevel.LOW,
+    };
+  } else {
+    base.temperature = options.legacyTemperature;
+  }
+
+  return base;
+}
 
 app.use(cors());
 app.use(express.json({ limit: '15mb' }));
@@ -60,10 +113,10 @@ function formatGeminiError(err: unknown): string {
     return 'Gemini API Key 無效，請檢查設定中的 API Key 是否正確。';
   }
   if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED') || raw.includes('quota')) {
-    return '已達 Gemini API 速率或配額上限（429），請稍候重試或切換至 gemini-2.5-flash。';
+    return '已達 Gemini API 速率或配額上限（429），請稍候重試或切換至 gemini-4-neon / gemini-4-hydrogen。';
   }
   if (raw.includes('404') || raw.includes('NOT_FOUND')) {
-    return '指定的 Gemini 模型名稱不存在或無權限存取，請在設定中更換模型（例如 gemini-2.5-flash）。';
+    return '指定的 Gemini 模型名稱不存在或無權限存取，請在設定中更換模型（例如 gemini-4-neon、gemini-4-hydrogen 或 gemini-4-carbon）。';
   }
   return raw || '呼叫 Gemini API 時發生未知錯誤。';
 }
@@ -87,6 +140,7 @@ app.post('/api/translate/stream', async (req: Request, res: Response) => {
     style = 'academic',
     glossary = [],
     model = DEFAULT_MODEL,
+    thinkingLevel,
     sectionType = 'paragraph',
   } = req.body as {
     text?: string;
@@ -95,6 +149,7 @@ app.post('/api/translate/stream', async (req: Request, res: Response) => {
     style?: TranslationStyle;
     glossary?: GlossaryItem[];
     model?: string;
+    thinkingLevel?: ThinkingLevelInput;
     sectionType?: string;
   };
 
@@ -121,13 +176,16 @@ app.post('/api/translate/stream', async (req: Request, res: Response) => {
       ? `【前文語境參考（無須翻譯，僅供名詞與指代對齊）】\n${context.slice(-600)}\n\n【請翻譯以下論文段落】\n${text}`
       : text;
 
+    const targetModel = model || DEFAULT_MODEL;
     const stream = await ai.models.generateContentStream({
-      model: model || DEFAULT_MODEL,
+      model: targetModel,
       contents: userPrompt,
-      config: {
+      config: buildModelConfig(targetModel, {
         systemInstruction,
-        temperature: style === 'academic' ? 0.15 : 0.3,
-      },
+        thinkingLevel,
+        defaultThinkingLevel: 'low',
+        legacyTemperature: style === 'academic' ? 0.15 : 0.3,
+      }),
     });
 
     for await (const chunk of stream) {
@@ -163,6 +221,7 @@ app.post('/api/explain/stream', async (req: Request, res: Response) => {
     question = '',
     targetLanguage = '繁體中文（台灣學術用語）',
     model = DEFAULT_MODEL,
+    thinkingLevel,
   } = req.body as {
     selection?: string;
     paragraphContext?: string;
@@ -170,6 +229,7 @@ app.post('/api/explain/stream', async (req: Request, res: Response) => {
     question?: string;
     targetLanguage?: string;
     model?: string;
+    thinkingLevel?: ThinkingLevelInput;
   };
 
   if (!selection?.trim() && !question?.trim()) {
@@ -195,13 +255,16 @@ app.post('/api/explain/stream', async (req: Request, res: Response) => {
       .filter(Boolean)
       .join('\n\n');
 
+    const targetModel = model || DEFAULT_MODEL;
     const stream = await ai.models.generateContentStream({
-      model: model || DEFAULT_MODEL,
+      model: targetModel,
       contents: userPrompt,
-      config: {
+      config: buildModelConfig(targetModel, {
         systemInstruction: buildExplainSystemPrompt(targetLanguage),
-        temperature: 0.35,
-      },
+        thinkingLevel,
+        defaultThinkingLevel: 'medium',
+        legacyTemperature: 0.35,
+      }),
     });
 
     for await (const chunk of stream) {
@@ -235,11 +298,13 @@ app.post('/api/digest/stream', async (req: Request, res: Response) => {
     fullText = '',
     targetLanguage = '繁體中文（台灣學術用語）',
     model = DEFAULT_MODEL,
+    thinkingLevel,
   } = req.body as {
     title?: string;
     fullText?: string;
     targetLanguage?: string;
     model?: string;
+    thinkingLevel?: ThinkingLevelInput;
   };
 
   if (!fullText.trim()) {
@@ -254,15 +319,18 @@ app.post('/api/digest/stream', async (req: Request, res: Response) => {
   });
 
   try {
-    // Gemini 2.5 supports massive context; cap at 120k chars for fast streaming
-    const truncated = fullText.slice(0, 120_000);
+    const targetModel = model || DEFAULT_MODEL;
+    // Gemini 4 supports 1M unified context; cap at 180k chars for fast streaming
+    const truncated = fullText.slice(0, 180_000);
     const stream = await ai.models.generateContentStream({
-      model: model || DEFAULT_MODEL,
+      model: targetModel,
       contents: `論文標題：${title || '未命名論文'}\n\n論文全文內容：\n${truncated}`,
-      config: {
+      config: buildModelConfig(targetModel, {
         systemInstruction: buildDigestSystemPrompt(targetLanguage),
-        temperature: 0.3,
-      },
+        thinkingLevel,
+        defaultThinkingLevel: 'medium',
+        legacyTemperature: 0.3,
+      }),
     });
 
     for await (const chunk of stream) {
@@ -296,11 +364,13 @@ app.post('/api/glossary/extract', async (req: Request, res: Response) => {
     sampleText = '',
     targetLanguage = '繁體中文（台灣學術用語）',
     model = DEFAULT_MODEL,
+    thinkingLevel,
   } = req.body as {
     title?: string;
     sampleText?: string;
     targetLanguage?: string;
     model?: string;
+    thinkingLevel?: ThinkingLevelInput;
   };
 
   if (!sampleText.trim()) {
@@ -309,10 +379,14 @@ app.post('/api/glossary/extract', async (req: Request, res: Response) => {
   }
 
   try {
+    const targetModel = model || DEFAULT_MODEL;
     const response = await ai.models.generateContent({
-      model: model || DEFAULT_MODEL,
-      contents: `請從以下學術論文內容中，萃取出 8 到 14 個最關鍵、在翻譯時需要維持全篇一致的專業術語或縮寫，並提供英文全名、準確的「${targetLanguage}」譯名與 1～2 句精準的學術解釋。\n\n論文標題：${title}\n\n內容：\n${sampleText.slice(0, 35_000)}`,
-      config: {
+      model: targetModel,
+      contents: `請從以下學術論文內容中，萃取出 8 到 14 個最關鍵、在翻譯時需要維持全篇一致的專業術語或縮寫，並提供英文全名、準確的「${targetLanguage}」譯名與 1～2 句精準的學術解釋。\n\n論文標題：${title}\n\n內容：\n${sampleText.slice(0, 45_000)}`,
+      config: buildModelConfig(targetModel, {
+        thinkingLevel,
+        defaultThinkingLevel: 'low',
+        legacyTemperature: 0.2,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
@@ -327,8 +401,7 @@ app.post('/api/glossary/extract', async (req: Request, res: Response) => {
             required: ['term', 'fullEn', 'translation', 'note'],
           },
         },
-        temperature: 0.2,
-      },
+      }),
     });
 
     const parsed = JSON.parse(response.text || '[]') as GlossaryItem[];

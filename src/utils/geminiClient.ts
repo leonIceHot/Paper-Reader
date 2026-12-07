@@ -1,4 +1,4 @@
-import { GlossaryItem, HealthStatus, TranslationStyle } from '../types';
+import { GlossaryItem, HealthStatus, ThinkingLevelOption, TranslationStyle } from '../types';
 
 function buildHeaders(apiKey?: string): HeadersInit {
   const headers: Record<string, string> = {
@@ -103,6 +103,7 @@ export async function streamTranslate(params: {
   style: TranslationStyle;
   glossary: GlossaryItem[];
   model: string;
+  thinkingLevel?: ThinkingLevelOption;
   sectionType?: string;
   apiKey?: string;
   signal?: AbortSignal;
@@ -125,6 +126,7 @@ export async function streamTranslate(params: {
         note,
       })),
       model: params.model,
+      thinkingLevel: params.thinkingLevel,
       sectionType: params.sectionType,
     }),
   });
@@ -138,6 +140,7 @@ export async function streamExplain(params: {
   question?: string;
   targetLanguage: string;
   model: string;
+  thinkingLevel?: ThinkingLevelOption;
   apiKey?: string;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
@@ -155,6 +158,7 @@ export async function streamExplain(params: {
       question: params.question,
       targetLanguage: params.targetLanguage,
       model: params.model,
+      thinkingLevel: params.thinkingLevel,
     }),
   });
   await consumeSSE(res, params);
@@ -165,6 +169,7 @@ export async function streamDigest(params: {
   fullText: string;
   targetLanguage: string;
   model: string;
+  thinkingLevel?: ThinkingLevelOption;
   apiKey?: string;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
@@ -180,6 +185,7 @@ export async function streamDigest(params: {
       fullText: params.fullText,
       targetLanguage: params.targetLanguage,
       model: params.model,
+      thinkingLevel: params.thinkingLevel,
     }),
   });
   await consumeSSE(res, params);
@@ -190,6 +196,7 @@ export async function extractGlossary(params: {
   sampleText: string;
   targetLanguage: string;
   model: string;
+  thinkingLevel?: ThinkingLevelOption;
   apiKey?: string;
 }): Promise<GlossaryItem[]> {
   const res = await fetch('/api/glossary/extract', {
@@ -200,6 +207,7 @@ export async function extractGlossary(params: {
       sampleText: params.sampleText,
       targetLanguage: params.targetLanguage,
       model: params.model,
+      thinkingLevel: params.thinkingLevel,
     }),
   });
   const data = await res.json();

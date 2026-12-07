@@ -2117,6 +2117,44 @@ dialog::backdrop {
   background: var(--brand-50);
 }
 
+.thinking-level-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.thinking-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.thinking-btn strong {
+  font-size: 0.78rem;
+  color: var(--text-primary);
+}
+
+.thinking-btn span {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.thinking-btn.active {
+  border-color: var(--brand-600);
+  background: var(--brand-50);
+}
+
+.thinking-btn.active strong {
+  color: var(--brand-700);
+}
+
 .segmented-control {
   display: grid;
   grid-template-columns: 1.4fr 1fr 1fr;

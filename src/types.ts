@@ -1,4 +1,5 @@
 export type TranslationStyle = 'academic' | 'accessible' | 'summary';
+export type ThinkingLevelOption = 'minimal' | 'low' | 'medium' | 'high';
 export type DisplayLangMode = 'both' | 'zh' | 'en' | 'pdf';
 export type FontSizeMode = 'sm' | 'md' | 'lg';
 export type ColorSchemePreference = 'system' | 'light' | 'dark';
@@ -46,6 +47,7 @@ export interface AppSettings {
   apiKey: string;
   model: string;
   customModel: string;
+  thinkingLevel: ThinkingLevelOption;
   targetLanguage: string;
   style: TranslationStyle;
   concurrency: number;

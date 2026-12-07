@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, KeyRound, Eye, EyeOff, CheckCircle2, Sparkles, Monitor, Sun, Moon } from 'lucide-react';
-import { AppSettings, ColorSchemePreference, HealthStatus, TranslationStyle } from '../types';
+import {
+  AppSettings,
+  ColorSchemePreference,
+  HealthStatus,
+  ThinkingLevelOption,
+  TranslationStyle,
+} from '../types';
 import { getSystemColorScheme } from '../utils/theme';
 
 interface SettingsDialogProps {
@@ -14,10 +20,18 @@ interface SettingsDialogProps {
 }
 
 const PRESET_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash（推薦：極速串流、高品質）' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro（複雜數學與深度學術推理）' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite（超低延遲速讀）' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon（推薦：極速串流翻譯與知識工作流）' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen（快速穩定、日常論文精讀）' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon（旗艦深度推理、複雜數學與科研解析）' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash（舊版相容／備援）' },
   { id: 'custom', label: '自訂模型 ID…' },
+];
+
+const THINKING_LEVELS: Array<{ id: ThinkingLevelOption; label: string; desc: string }> = [
+  { id: 'minimal', label: 'Minimal', desc: '極速直譯' },
+  { id: 'low', label: 'Low', desc: '快速（推薦）' },
+  { id: 'medium', label: 'Medium', desc: '深度均衡' },
+  { id: 'high', label: 'High', desc: '最強推理' },
 ];
 
 const LANGUAGES = [
@@ -183,10 +197,34 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({
               className="mt-8"
               value={settings.customModel}
               onChange={(e) => onChange({ ...settings, customModel: e.target.value })}
-              placeholder="輸入模型名稱，例如 gemini-2.5-flash"
+              placeholder="輸入模型名稱，例如 gemini-4-neon 或 gemini-4-carbon"
             />
           )}
         </section>
+
+        {(settings.model.startsWith('gemini-4') || settings.model === 'custom') && (
+          <section className="setting-section">
+            <span className="setting-label">Gemini 4 思考深度（Thinking Level）</span>
+            <div className="thinking-level-grid" role="radiogroup" aria-label="思考深度">
+              {THINKING_LEVELS.map((lvl) => (
+                <button
+                  key={lvl.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={settings.thinkingLevel === lvl.id}
+                  className={`thinking-btn ${settings.thinkingLevel === lvl.id ? 'active' : ''}`}
+                  onClick={() => onChange({ ...settings, thinkingLevel: lvl.id })}
+                >
+                  <strong>{lvl.label}</strong>
+                  <span>{lvl.desc}</span>
+                </button>
+              ))}
+            </div>
+            <p className="field-hint">
+              Gemini 4 以 <code>thinkingLevel</code> 取代傳統 temperature；一般段落翻譯建議選 Low 兼顧速度與精準度，深入推導可切換至 Medium / High。
+            </p>
+          </section>
+        )}
 
         <div className="setting-grid-2">
           <section className="setting-section">
